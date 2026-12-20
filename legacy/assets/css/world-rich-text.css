@@ -1,0 +1,36 @@
+/* Shared typography for DM and all four player World Discovery themes. */
+.world-rich-content { white-space: normal; overflow-wrap: anywhere; line-height: 1.65; }
+.world-rich-content > :first-child { margin-top: 0; }
+.world-rich-content > :last-child { margin-bottom: 0; }
+.world-rich-content :is(p,div) { margin: 0 0 .8em; line-height: inherit; }
+.world-rich-content h3, .world-rich-content h4,
+.world-detail-description .world-rich-content h3, .world-detail-description .world-rich-content h4 {
+  color: inherit; font-family: inherit; font-size: 1.18em; line-height: 1.35;
+  letter-spacing: normal; text-transform: none; font-weight: 750; margin: 1.15em 0 .45em;
+}
+.world-rich-content h4, .world-detail-description .world-rich-content h4 { font-size: 1.05em; }
+.world-rich-content :is(ul,ol) { padding-inline-start: 1.5em; margin: .5em 0 .9em; }
+.world-rich-content ul { list-style: disc outside; }
+.world-rich-content ol { list-style: decimal outside; }
+.world-rich-content li { display: list-item; margin: .2em 0; }
+.world-rich-content blockquote { margin: .7em 0; padding: .2em 0 .2em .85em; border-inline-start: 3px solid currentColor; }
+.world-rich-content strong, .world-rich-content b { font-weight: 750; }
+.world-rich-content hr { border: 0; border-top: 1px solid currentColor; opacity: .25; margin: 1em 0; }
+.world-rich-toolbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.2); }
+.world-rich-toolbar button { appearance: none; font: inherit; color: inherit; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.22); border-radius: 3px; padding: 6px 9px; cursor: pointer; min-height: 32px; }
+.world-rich-toolbar button:hover, .world-rich-toolbar button:focus-visible { border-color: #f4c96b; background: rgba(244,201,107,.12); }
+.world-rich-toolbar [data-rich-command="bold"] { font-weight: 800; }
+.world-rich-toolbar [data-rich-command="italic"] { font-style: italic; }
+.world-rich-toolbar [data-rich-command="underline"] { text-decoration: underline; }
+.world-rich-editor { min-height: 180px; max-height: 48vh; overflow-y: auto; padding: 12px; border: 1px solid rgba(255,255,255,.18); background: rgba(0,0,0,.2); }
+.world-rich-editor:focus { outline: 1px solid #f4c96b; }
+.world-detail-nav { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.world-detail-nav .world-detail-close { position: static; font-size: 1.2rem; }
+.world-detail-nav button:disabled { opacity: .35; cursor: default; pointer-events: none; }
+.world-detail-nav button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (max-width: 520px) {
+  .world-detail-header { gap: 8px !important; }
+  .world-detail-nav { gap: 3px; }
+  .world-detail-nav .world-detail-close { width: 32px; height: 32px; }
+}
+.dm-world-detail-description.world-rich-content { white-space: normal; }
