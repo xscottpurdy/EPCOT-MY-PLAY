@@ -412,8 +412,7 @@ async function loadCompanyFileCharacter(){
   }
 
 
-  const characterId =
-    document.body.dataset.characterId;
+  const characterId = document.body.dataset.characterId || new URLSearchParams(location.search).get('character');
 
 
   if(characterId){

@@ -3,7 +3,7 @@
  document.documentElement.classList.add('myplay-embedded');
  const dm=/DM Dashboard/i.test(decodeURIComponent(location.pathname));
  function open(view){const button=document.querySelector(dm?`[data-dm-view="${CSS.escape(view)}"]`:`[data-view="${CSS.escape(view)}"],[data-unbound-nav="${CSS.escape(view)}"]`);if(button)button.click();else if(dm&&window.epcotDm?.openView)window.epcotDm.openView(view);}
- function ready(){open(params.get('view')||'home');parent.postMessage({type:'epcot:ready'},location.origin)}
+ function ready(){open(params.get('view')||'home');parent.postMessage({type:'epcot:ready',characterId:params.get('character')},location.origin)}
  document.addEventListener(dm?'epcot:dm-ready':'epcot:player-ready',ready,{once:true});
  window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==parent)return;if(e.data?.type==='epcot:open'){open(e.data.view);window.scrollTo(0,0)}if(e.data?.type==='epcot:lore')window.epcotLore?.open({mode:dm?'admin':'player',campaign:document.body.dataset.campaign||'hero'});});
  document.addEventListener('click',e=>{const b=e.target.closest('[data-view],[data-unbound-nav],[data-dm-view]');if(b)parent.postMessage({type:'epcot:view',view:b.dataset.view||b.dataset.unboundNav||b.dataset.dmView},location.origin)});

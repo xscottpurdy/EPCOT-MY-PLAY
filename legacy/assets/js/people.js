@@ -183,9 +183,8 @@ function showPeopleError(
     String(error);
 
 
-  alert(
-    `${title}\n\n${message}`
-  );
+  // Loading failures are shown in the personnel pane, not a blocking alert.
+  console.warn(message);
 
 }
 
@@ -828,14 +827,8 @@ npcCampaignStates =
       UUIDs do not require quotes here.
     */
 
-    const idFilter =
-      npcIds.join(',');
-
-
-    npcRecords =
-      await supabaseGet(
-        `npcs?select=*&id=in.(${idFilter})&order=name_cast.asc`
-      );
+    const allowedIds = new Set(npcIds.map(String));
+    npcRecords = (await supabaseGet('npcs?select=*&order=name_cast.asc')).filter(npc=>allowedIds.has(String(npc.id)));
 
 
     renderPeople();

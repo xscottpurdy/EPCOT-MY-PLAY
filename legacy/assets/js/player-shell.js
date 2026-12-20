@@ -949,48 +949,9 @@ async function loadPlayerCharacter(
   }
 
 
-  const {
-    data,
-    error
-  } =
-    await window.epcotAuth.client
-
-      .from('characters')
-
-      .select(
-        `
-          id,
-          account_id,
-          campaign,
-          level,
-          alignment,
-          exhaustion,
-          heroic_inspiration,
-          dreamlight_die,
-          heartline_die,
-          mindwave_die,
-          bravura_die,
-          craftspark_die,
-          starpath_die
-        `
-      )
-
-      .eq(
-        'id',
-        characterId
-      )
-
-      .maybeSingle();
-
-
-  if(error){
-    throw error;
-  }
-
-
-  if(!data){
-    return null;
-  }
+  const boot=await window.MYPLAY.getBoot();
+  const data=boot.characters.find(c=>c.id===characterId);
+  if(!data)return null;
 
 
   const identity =
