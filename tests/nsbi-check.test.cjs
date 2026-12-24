@@ -81,8 +81,8 @@ function makeContext(){
   reset({alignment:2},[]);check(7,true);assert.equal(get('castCheckForce').hidden,true);assert.equal(get('rollResult').textContent,2);
   s=await resolve();assert.equal(s.server.alignment,3);
   
-  reset({},[.99,.99]);check(9);assert.equal(get('rollResult').textContent,10);assert.equal(get('castCheckForce').hidden,true);
-  s=await resolve();assert.equal(s.server.dreamlight_die,6);assert.equal(s.remainingRandom,0);assert.equal(s.writes.length,1);
+  reset({},[.99,.99,.25]);check(9);assert.equal(get('rollResult').textContent,13);assert.equal(get('castCheckForce').hidden,true);
+  s=await resolve();assert.equal(s.server.dreamlight_die,8);assert.equal(s.remainingRandom,0);assert.equal(s.writes.length,1);assert.match(get('eurekaBanner').textContent,/DOUBLE EUREKA/);
 
   reset({alignment:2},[.01]);check(3);run('serverRow.alignment=3');s=await resolve();assert.equal(s.writes.length,0);assert.equal(s.check.stage,'save-error');
   assert.match(get('castCheckMessage').textContent,/Could not confirm the save/);
@@ -93,7 +93,7 @@ function makeContext(){
   reset({alignment:4},[.30]);check(7);assert.equal(get('castCheckForce').disabled,true);run('forceActiveCastEureka()');assert.equal(state().check.eureka,false);
   run('setCastCheckBoost(100)');assert.equal(state().check.boost,4);
   // Cancellation discards pending natural Eureka, bonuses, and all stat effects.
-  reset({alignment:5},[.99,.99]);check(10);run('setCastAbilityAdjustment("abilityModifier",3)');
+  reset({alignment:5},[.99,.99,.25]);check(10);run('setCastAbilityAdjustment("abilityModifier",3)');
   assert.equal(get('castCheckCancel').hidden,false);run('cancelCastCheck()');
   assert.equal(state().check,null);assert.deepEqual(state().writes,[]);assert.equal(state().server.dreamlight_die,4);
   // Advantage: both faces shown, only the retained face triggers natural Eureka.
@@ -128,8 +128,32 @@ function makeContext(){
   reset({alignment:5},[.30]);check(7);run('setCastAbilityAdjustment("abilityCost",1)');
   assert.equal(get('castCheckForce').disabled,true);run('forceActiveCastEureka()');assert.equal(state().check.eureka,false);
   // Existing inspiration is not stacked; the reason is shown in the Eureka line.
-  reset({heroic_inspiration:true},[.99,.99]);check(7);s=await resolve();
+  reset({heroic_inspiration:true},[.99,.99,.25]);check(7);s=await resolve();
   assert.equal(s.server.heroic_inspiration,true);assert.match(get('eurekaFollowUp').textContent,/already held/);
+  // Natural triple: initial d4=4, d6=6, d8=8, d10=3, totals 21.
+  reset({},[.99,.99,.99,.25]);check(21);
+  assert.match(get('eurekaBanner').textContent,/TRIPLE EUREKA/);
+  assert.equal(get('rollResult').textContent,21);
+  assert.deepEqual(state().check.eurekaRolls,[{die:6,face:6},{die:8,face:8},{die:10,face:3}]);
+  assert.match(get('eurekaFollowUp').textContent,/d4 → d10/);
+  s=await resolve();assert.equal(s.server.dreamlight_die,10);assert.equal(s.server.heroic_inspiration,true);
+  // Forced Eureka purchase starts one chain; additional maximums cost nothing.
+  reset({alignment:5},[.30,.99,.99,.25]);check(20);run('forceActiveCastEureka()');
+  assert.equal(state().check.forceCost,5);assert.equal(state().check.eurekaRolls.length,3);
+  s=await resolve();assert.equal(s.check.result.total,21);assert.equal(s.server.dreamlight_die,10);assert.equal(s.server.alignment,0);assert.equal(s.server.exhaustion,1);
+  // d12 advances to d20, repeats d20 on maximum, and never advances past d20.
+  reset({dreamlight_die:12},[.99,.99,.99,.30]);check(59);
+  assert.deepEqual(state().check.eurekaRolls,[{die:20,face:20},{die:20,face:20},{die:20,face:7}]);
+  s=await resolve();assert.equal(s.check.result.total,59);assert.equal(s.server.dreamlight_die,20);
+  // Already d20: every maximum adds another d20, with one terminal nonmaximum.
+  reset({dreamlight_die:20},[.99,.99,.99,.99,.25]);check(85);
+  assert.match(get('eurekaBanner').textContent,/4× EUREKA/);
+  s=await resolve();assert.equal(s.check.result.total,86);assert.equal(s.server.dreamlight_die,20);
+  assert.equal(s.remainingRandom,0);assert.equal(s.writes.length,1);
+  // Special ability start chains naturally, then replacing it removes every follow-up.
+  reset({},[.01,.99,.99,.25]);check(4);run('applyCastAbilityEureka()');
+  assert.equal(state().check.eurekaRolls.length,3);assert.match(get('eurekaBanner').textContent,/TRIPLE EUREKA.*Ability/);
+  run('replaceCastRoll(2)');assert.deepEqual(state().check.eurekaRolls,[]);s=await resolve();assert.equal(s.server.dreamlight_die,4);
   // Owned abilities only; skill category and chosen skill narrow general abilities.
   reset({},[]);
   run(`abilityCatalog = [
