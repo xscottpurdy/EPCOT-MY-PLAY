@@ -13,13 +13,13 @@ This update supersedes the Eureka, Alignment Units and Mandatory Realignment pas
 
 ## Eureka
 
-On a natural maximum, the skill die progresses permanently: d4 → d6 → d8 → d10 → d12 → d20. Roll the new die once and add it to the original result. A skill already at d20 remains at d20 and rolls a d20 follow-up. There is no further automatic chain if the follow-up also rolls its maximum. Gain Heroic Inspiration (the current app stores this as an on/off flag).
+On a natural maximum, the skill die progresses permanently: d4 → d6 → d8 → d10 → d12 → d20. Roll the new die and add it to the original result. Every maximum follow-up triggers another Eureka: advance the die again, roll, and add. Continue until the first nonmaximum follow-up, including repeated d20 rolls if a d20 rolls 20. The final die is saved on resolution. A chain can begin from a natural, forced, or ability-triggered Eureka. Only the initial forced Eureka costs AU; later natural maximums are free. Gain Heroic Inspiration (the current app stores this as a single on/off flag, so Inspiration does not stack within a chain).
 
 A failed rolled check can be turned into a **forced Eureka** by spending enough AU to raise the raw roll to the maximum face of the original die, plus 3 additional AU to activate Eureka.
 
 **Cost = (original die maximum − raw roll) + 3 AU.**
 
-Example: DC 7, d4 rolls 2. Spend 2 AU to reach 4, then 3 AU to activate Eureka (5 total). The skill becomes d6. Roll 1d6 and add its result to 4, minus any existing Exhaustion penalty. Spend more AU if needed and available. The check can still fail; it earns 1 AU if its final result is below DC. The 5 AU spend causes 1 Exhaustion after the check resolves.
+Example: DC 7, d4 rolls 2. Spend 2 AU to reach 4, then 3 AU to activate Eureka (5 total). The skill becomes d6. Roll 1d6 and add its result to 4, chaining further maximums as above, minus any existing Exhaustion penalty. Spend more AU if needed and available. The check can still fail; it earns 1 AU if its final result is below DC. The 5 AU spend causes 1 Exhaustion after the check resolves.
 
 Merely raising a roll to its die maximum with AU does not trigger Eureka. Existing Exhaustion is not part of the amount needed to buy up to the die's raw maximum; it is subtracted from the combined check result once.
 
