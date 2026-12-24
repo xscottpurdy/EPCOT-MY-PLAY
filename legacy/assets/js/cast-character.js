@@ -1105,6 +1105,8 @@ function startCastCheck(skillKey, prepared){
   byId('castCheckManualFace').value = '';
   byId('castCheckReplacement').value = '';
   byId('castCheckRollOptions').open = false;
+  byId('castCheckAbilitiesPanel').open = false;
+  byId('castCheckOtherAbilities').open = false;
   byId('castCheckAbilityOptions').open = false;
   byId('castCheckBoost').value = '0';
   byId('castCheckMessage').textContent = '';
@@ -1288,6 +1290,54 @@ async function resolveActiveCastCheck(){
   }
 }
 
+function castAbilitySkillKeys(value){
+  const words = String(value || '').toLowerCase().split(/[^a-z0-9]+/);
+  return SKILL_CONFIG.filter(skill => words.includes(skill.key)).map(skill => skill.key);
+}
+
+function classifyCastAbilities(skill, links = currentAbilityLinks, catalog = abilityCatalog){
+  const relevant = [], other = [];
+  for(const link of links){
+    const ability = catalog.find(item => item.id === link.ability_id);
+    if(!ability) continue;
+    const chosen = castAbilitySkillKeys(link.chosen_skill);
+    const category = castAbilitySkillKeys(ability.category);
+    const isGeneral = /(^|[^a-z])general([^a-z]|$)/i.test(ability.category || '');
+    const applicable = chosen.length ? chosen.includes(skill.key) : category.includes(skill.key) || isGeneral;
+    (applicable ? relevant : other).push({ability, link});
+  }
+  return {relevant, other};
+}
+
+function castRollAbilityCard({ability,link}){
+  const card = document.createElement('article');
+  card.className = 'nsbi-ability-card';
+  const name = document.createElement('strong');
+  name.textContent = ability.name || 'Unnamed ability';
+  const detail = document.createElement('small');
+  detail.textContent = [ability.category, link.chosen_skill ? 'Chosen skill: ' + link.chosen_skill : ''].filter(Boolean).join(' · ');
+  const description = document.createElement('p');
+  description.textContent = ability.description || 'No description available.';
+  card.appendChild(name);
+  if(detail.textContent) card.appendChild(detail);
+  card.appendChild(description);
+  return card;
+}
+
+function renderRelevantCastAbilities(skill){
+  const panel = byId('castCheckAbilitiesPanel');
+  if(!panel || !skill) return;
+  const {relevant,other} = classifyCastAbilities(skill);
+  byId('castCheckAbilitiesSummary').textContent = 'Relevant abilities (' + relevant.length + ')';
+  const list = byId('castCheckAbilitiesList');
+  list.replaceChildren(...relevant.map(castRollAbilityCard));
+  byId('castCheckAbilitiesEmpty').hidden = relevant.length > 0;
+  byId('castCheckAbilitiesEmpty').textContent = 'No selected abilities match ' + skill.name + '.';
+  byId('castCheckOtherAbilities').hidden = !other.length;
+  byId('castCheckOtherSummary').textContent = 'Other selected abilities (' + other.length + ')';
+  byId('castCheckOtherList').replaceChildren(...other.map(castRollAbilityCard));
+}
+
 function renderCastCheck(){
   const check = activeCastCheck;
   if(!check) return;
@@ -1301,6 +1351,7 @@ function renderCastCheck(){
   const canOfferForce = rolled && !check.prepared && !check.eureka && !castCheckResult(check).success;
 
   byId('rollSkill').textContent = check.skill.name;
+  renderRelevantCastAbilities(check.skill);
   byId('rollDie').textContent = (check.prepared ? 'Prepared d' : 'd') + check.die;
   byId('rollResult').hidden = setup;
   byId('rollResult').textContent = setup ? '' : result.total;
@@ -1426,6 +1477,15 @@ function installCastCheckControls(){
 
   card.insertAdjacentHTML('beforeend', `
     <div class="nsbi-check">
+      <details id="castCheckAbilitiesPanel" class="nsbi-options nsbi-abilities">
+        <summary id="castCheckAbilitiesSummary">Relevant abilities</summary>
+        <div id="castCheckAbilitiesList" class="nsbi-ability-list"></div>
+        <p id="castCheckAbilitiesEmpty" hidden></p>
+        <details id="castCheckOtherAbilities" class="nsbi-options" hidden>
+          <summary id="castCheckOtherSummary">Other selected abilities</summary>
+          <div id="castCheckOtherList" class="nsbi-ability-list"></div>
+        </details>
+      </details>
       <form id="castCheckSetup" class="nsbi-check-section">
         <label for="castCheckDC">Difficulty (DC)</label>
         <input id="castCheckDC" type="number" min="1" step="1" required inputmode="numeric" placeholder="Enter DC">
@@ -1496,6 +1556,13 @@ function installCastCheckControls(){
     .nsbi-check button:disabled { opacity:.55; cursor:not-allowed; }
     .nsbi-options { border:1px solid currentColor; border-radius:7px; padding:9px; }
     .nsbi-options summary { font-weight:700; cursor:pointer; }
+    .nsbi-abilities { margin-bottom:10px; }
+    .nsbi-ability-list { display:grid; gap:8px; }
+    .nsbi-ability-list:empty { display:none; }
+    .nsbi-ability-card { padding:10px; border:1px solid rgba(110,110,110,.4); border-radius:6px; }
+    .nsbi-ability-card strong,.nsbi-ability-card small { display:block; }
+    .nsbi-ability-card small { margin-top:3px; opacity:.8; }
+    .nsbi-ability-card p { margin:6px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
     .nsbi-options[open] > :not(summary) { margin-top:8px; }
     .nsbi-options label { display:block; }
     .nsbi-options .nsbi-check-choice { display:flex; gap:8px; align-items:center; font-weight:500; }
@@ -1622,6 +1689,7 @@ function getSelectedAbilityIds(){
    ===================================================== */
 
 function renderAbilities(){
+  if(activeCastCheck) renderRelevantCastAbilities(activeCastCheck.skill);
 
   const grid =
     byId(
