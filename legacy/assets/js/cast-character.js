@@ -1032,14 +1032,14 @@ function forcedEurekaCost(die, raw){
 }
 
 function castCheckResult(check, boost = 0){
-  const subtotal = check.raw + (check.topUp || 0) + (check.followUp || 0) + boost;
+  const subtotal = check.raw + (check.topUp || 0) + (check.followUp || 0) + (check.abilityModifier || 0) + boost;
   const total = Math.max(0, subtotal - check.penalty);
-  const spent = (check.forceCost || 0) + boost;
-  const success = total >= check.dc;
+  const spent = (check.forceCost || 0) + (check.abilityCost || 0) + boost;
+  const success = Boolean(check.abilitySuccess) || total >= check.dc;
   return {
     total, spent, success,
     earned: success ? 0 : 1,
-    exhaustion: spent > 3 ? 1 : 0
+    exhaustion: spent > 3 && !check.abilityNoExhaustion ? 1 : 0
   };
 }
 
@@ -1096,10 +1096,16 @@ function startCastCheck(skillKey, prepared){
     penalty: getExhaustionPenalty(),
     stage: 'setup', dc: null, raw: null, topUp: 0, followUp: 0,
     forceCost: 0, eureka: false, followUpDie: null, boost: 0,
-    busy: false
+    abilityModifier: 0, abilityCost: 0, abilitySuccess: false, abilityNoExhaustion: false,
+    rollMode: 'normal', rollFaces: [], busy: false
   };
   const dc = byId('castCheckDC');
   dc.value = '';
+  byId('castCheckMode').value = 'normal';
+  byId('castCheckManualFace').value = '';
+  byId('castCheckReplacement').value = '';
+  byId('castCheckRollOptions').open = false;
+  byId('castCheckAbilityOptions').open = false;
   byId('castCheckBoost').value = '0';
   byId('castCheckMessage').textContent = '';
   renderCastCheck();
@@ -1118,7 +1124,23 @@ function rollActiveCastCheck(){
     return;
   }
   check.dc = value;
-  check.raw = check.prepared ? check.die / 2 : rollCastDie(check.die);
+  const mode = check.prepared ? 'prepared' : byId('castCheckMode').value || 'normal';
+  let faces;
+  if(mode === 'manual'){
+    const manual = Number(byId('castCheckManualFace').value);
+    if(!isValidCastFace(check, manual)){
+      byId('castCheckMessage').textContent = 'Enter a raw die face from 1 to ' + check.die + '.';
+      return;
+    }
+    faces = [manual];
+  }else if(mode === 'advantage' || mode === 'disadvantage'){
+    faces = [rollCastDie(check.die), rollCastDie(check.die)];
+  }else{
+    faces = [check.prepared ? check.die / 2 : rollCastDie(check.die)];
+  }
+  check.rollMode = mode;
+  check.rollFaces = faces;
+  check.raw = mode === 'advantage' ? Math.max(...faces) : mode === 'disadvantage' ? Math.min(...faces) : faces[0];
   check.stage = 'rolled';
   if(!check.prepared && check.raw === check.die){
     applyCastEureka(check, false);
@@ -1128,14 +1150,14 @@ function rollActiveCastCheck(){
   byId('castCheckResolve').focus();
 }
 
-function applyCastEureka(check, forced){
+function applyCastEureka(check, forced, reason = null){
   if(check.eureka) return;
   if(forced){
     check.topUp = Math.max(0, check.die - check.raw);
     check.forceCost = forcedEurekaCost(check.die, check.raw);
     check.boost = 0;
   }
-  check.eureka = forced ? 'forced' : 'natural';
+  check.eureka = forced ? 'forced' : reason || 'natural';
   check.followUpDie = nextCastDie(check.die);
   check.followUp = rollCastDie(check.followUpDie);
 }
@@ -1144,7 +1166,7 @@ function forceActiveCastEureka(){
   const check = activeCastCheck;
   if(!check || check.stage !== 'rolled' || check.busy || check.prepared || check.eureka) return;
   const cost = forcedEurekaCost(check.die, check.raw);
-  if(castCheckResult(check).success || cost > check.balance) return;
+  if(castCheckResult(check).success || cost > check.balance - check.abilityCost) return;
   applyCastEureka(check, true);
   byId('castCheckMessage').textContent = '';
   renderCastCheck();
@@ -1154,8 +1176,77 @@ function forceActiveCastEureka(){
 function setCastCheckBoost(value){
   const check = activeCastCheck;
   if(!check || check.stage !== 'rolled' || check.busy) return;
-  check.boost = Math.max(0, Math.min(check.balance - check.forceCost, Math.floor(numberValue(value))));
+  check.boost = Math.max(0, Math.min(Math.max(0, check.balance - check.forceCost - check.abilityCost), Math.floor(numberValue(value))));
   renderCastCheck();
+}
+
+function isValidCastFace(check, value){
+  return Number.isSafeInteger(value) && value >= 1 && value <= check.die;
+}
+
+function canAdjustCastCheck(check = activeCastCheck){
+  return Boolean(check && check.stage === 'rolled' && !check.busy);
+}
+
+function setCastAbilityAdjustment(field, value){
+  const check = activeCastCheck;
+  if(!canAdjustCastCheck(check)) return;
+  const number = Number(value);
+  if(field === 'dc'){
+    if(!Number.isSafeInteger(number) || number < 1){ renderCastCheck(); return; }
+    check.dc = number;
+  }else if(field === 'abilityModifier'){
+    if(!Number.isSafeInteger(number) || Math.abs(number) > 1000){ renderCastCheck(); return; }
+    check.abilityModifier = number;
+  }else if(field === 'abilityCost'){
+    check.abilityCost = Math.max(0, Math.min(check.balance - check.forceCost, Math.floor(numberValue(value))));
+    check.boost = Math.min(check.boost, Math.max(0, check.balance - check.forceCost - check.abilityCost));
+  }else if(field === 'abilitySuccess' || field === 'abilityNoExhaustion'){
+    check[field] = Boolean(value);
+  }
+  renderCastCheck();
+}
+
+// A replacement is explicit; any previous Eureka and provisional AU spend are
+// discarded. Ability-specific adjustments stay in place. Nothing is saved yet.
+function replaceCastRoll(value){
+  const check = activeCastCheck;
+  if(!canAdjustCastCheck(check) || check.prepared) return;
+  const face = Number(value);
+  if(!isValidCastFace(check, face)){
+    byId('castCheckMessage').textContent = 'Enter a replacement face from 1 to ' + check.die + '.';
+    return;
+  }
+  check.raw = face;
+  check.rollMode = 'replacement';
+  check.rollFaces = [face];
+  check.eureka = false;
+  check.followUpDie = null;
+  check.followUp = 0;
+  check.topUp = 0;
+  check.forceCost = 0;
+  check.boost = 0;
+  if(face === check.die) applyCastEureka(check, false);
+  byId('castCheckReplacement').value = '';
+  byId('castCheckMessage').textContent = '';
+  renderCastCheck();
+}
+
+function rerollCastAbility(){
+  const check = activeCastCheck;
+  if(!canAdjustCastCheck(check) || check.prepared) return;
+  replaceCastRoll(rollCastDie(check.die));
+}
+
+function applyCastAbilityEureka(){
+  const check = activeCastCheck;
+  if(!canAdjustCastCheck(check) || check.prepared || check.eureka) return;
+  applyCastEureka(check, false, 'ability');
+  renderCastCheck();
+}
+
+function castCheckNeeded(check){
+  return Math.max(0, check.dc - (check.raw + check.topUp + check.followUp + check.abilityModifier - check.penalty));
 }
 
 function castCheckUpdates(check){
@@ -1205,7 +1296,7 @@ function renderCastCheck(){
   const resolved = check.stage === 'resolved';
   const result = setup ? null : castCheckResult(check, check.boost);
   const balance = check.balance - (result?.spent || 0);
-  const maxBoost = Math.max(0, check.balance - check.forceCost);
+  const maxBoost = Math.max(0, check.balance - check.forceCost - check.abilityCost);
   const forceCost = setup ? 0 : forcedEurekaCost(check.die, check.raw);
   const canOfferForce = rolled && !check.prepared && !check.eureka && !castCheckResult(check).success;
 
@@ -1218,23 +1309,43 @@ function renderCastCheck(){
     : (check.prepared ? 'Prepared ' : 'Rolled ') + check.raw
       + (check.topUp ? ' + ' + check.topUp + ' AU to maximum' : '')
       + (check.followUp ? ' + ' + check.followUp + ' Eureka' : '')
+      + (check.abilityModifier ? (check.abilityModifier > 0 ? ' + ' : ' − ') + Math.abs(check.abilityModifier) + ' ability' : '')
       + (check.boost ? ' + ' + check.boost + ' AU' : '')
       + (check.penalty ? ' − ' + check.penalty + ' Exhaustion' : '')
       + ' = ' + result.total;
   byId('eurekaBanner').hidden = !check.eureka;
-  byId('eurekaBanner').textContent = check.eureka === 'forced' ? 'FORCED EUREKA!' : 'HOORAY! EUREKA!';
+  byId('eurekaBanner').textContent = check.eureka === 'forced' ? 'FORCED EUREKA!' : check.eureka === 'ability' ? 'ABILITY EUREKA!' : 'HOORAY! EUREKA!';
+  const rollInfo = byId('castCheckRollInfo');
+  rollInfo.hidden = setup || !['advantage','disadvantage','manual','replacement'].includes(check.rollMode);
+  rollInfo.textContent = ['advantage','disadvantage'].includes(check.rollMode)
+    ? (check.rollMode === 'advantage' ? 'Advantage' : 'Disadvantage') + ': ' + check.rollFaces.join(', ') + ' · kept ' + check.raw
+    : check.rollMode === 'manual' ? 'Manual die result' : check.rollMode === 'replacement' ? 'Replacement die result' : '';
   byId('eurekaFollowUp').hidden = !check.eureka;
   byId('eurekaFollowUp').textContent = check.eureka
     ? (check.die === check.followUpDie ? 'd20 remains d20' : 'd' + check.die + ' → d' + check.followUpDie)
       + ' · Follow-up d' + check.followUpDie + ': ' + check.followUp
-      + (resolved ? ' · Heroic Inspiration granted' : '')
+      + (check.expected.heroic_inspiration ? ' · Heroic Inspiration already held' : '')
     : '';
 
   byId('castCheckSetup').hidden = !setup;
-  byId('castCheckRoll').textContent = check.prepared ? 'Use prepared action' : 'Roll d' + check.die;
+  byId('castCheckRollOptions').hidden = check.prepared;
+  syncCastRollMode();
+  byId('castCheckRoll').textContent = check.prepared ? 'Use prepared action' : byId('castCheckMode').value === 'manual' ? 'Use manual result' : 'Roll d' + check.die;
+  byId('castCheckAbilityDC').value = setup ? '' : String(check.dc);
+  byId('castCheckAbilityModifier').value = String(check.abilityModifier);
+  byId('castCheckAbilityCost').value = String(check.abilityCost);
+  byId('castCheckAbilityCost').max = String(Math.max(0, check.balance - check.forceCost));
+  byId('castCheckAbilitySuccess').checked = check.abilitySuccess;
+  byId('castCheckAbilityNoExhaustion').checked = check.abilityNoExhaustion;
+  byId('castCheckReplacement').max = String(check.die);
+  byId('castCheckReplacementControls').hidden = check.prepared;
+  byId('castCheckAbilityEureka').hidden = check.prepared || Boolean(check.eureka);
+  for(const id of ['castCheckAbilityDC','castCheckAbilityModifier','castCheckAbilityCost','castCheckAbilitySuccess','castCheckAbilityNoExhaustion','castCheckReplacement','castCheckUseReplacement','castCheckReroll','castCheckAbilityEureka']){
+    byId(id).disabled = check.busy;
+  }
   byId('castCheckChoices').hidden = !rolled;
   byId('castCheckStatus').hidden = setup;
-  byId('castCheckStatus').textContent = setup ? '' : (result.success ? 'SUCCESS' : 'FAILED') + ' · DC ' + check.dc;
+  byId('castCheckStatus').textContent = setup ? '' : (result.success ? 'SUCCESS' : 'FAILED') + ' · DC ' + check.dc + (check.abilitySuccess ? ' · ability override' : '');
   byId('castCheckStatus').dataset.success = String(Boolean(result?.success));
   byId('castCheckBalance').textContent = resolved
     ? 'Alignment ' + check.savedAlignment + '/10'
@@ -1242,33 +1353,58 @@ function renderCastCheck(){
   byId('castCheckBoost').max = String(maxBoost);
   byId('castCheckBoost').value = String(check.boost);
   byId('castCheckBoost').disabled = check.busy || maxBoost === 0;
-  const needed = setup ? 0 : Math.max(0, check.dc - (check.raw + check.topUp + check.followUp - check.penalty));
+  const needed = setup ? 0 : castCheckNeeded(check);
   byId('castCheckMeetDC').hidden = !rolled || needed === 0 || needed > maxBoost || result.success;
   byId('castCheckMeetDC').textContent = 'Spend ' + needed + ' to meet DC';
   byId('castCheckMeetDC').disabled = check.busy;
   byId('castCheckForce').hidden = !canOfferForce;
-  byId('castCheckForce').disabled = check.busy || forceCost > check.balance;
+  byId('castCheckForce').disabled = check.busy || forceCost > check.balance - check.abilityCost;
   byId('castCheckForce').textContent = 'Force Eureka · ' + forceCost + ' AU';
   byId('castCheckForceHint').hidden = !canOfferForce;
   byId('castCheckForceHint').textContent =
     (check.die - check.raw) + ' to maximum + 3 to activate' +
-    (forceCost > check.balance ? ' · insufficient AU' : '');
+    (forceCost > check.balance - check.abilityCost ? ' · insufficient AU' : '');
   byId('castCheckResolve').disabled = check.busy;
   byId('castCheckResolve').textContent = check.busy ? 'Saving…' : 'Resolve check';
   byId('castCheckDone').hidden = !resolved && check.stage !== 'save-error';
   byId('castCheckDone').textContent = check.stage === 'save-error' ? 'Close & refresh' : 'Done';
   byId('rollClose').hidden = rolled || check.busy;
+  byId('castCheckCancel').hidden = !setup && !rolled;
+  byId('castCheckCancel').disabled = check.busy;
 
   const effects = [];
   if(!setup){
     if(result.spent) effects.push('−' + result.spent + ' Alignment');
     if(result.earned) effects.push('+1 Alignment for failure');
     if(result.exhaustion) effects.push('+1 Exhaustion after check');
-    if(check.eureka) effects.push('Heroic Inspiration');
+    if(check.eureka && !check.expected.heroic_inspiration){
+      const reason = check.eureka === 'forced' ? 'forced Eureka' : check.eureka === 'ability' ? 'ability-triggered Eureka' : 'natural maximum';
+      effects.push((resolved ? 'Heroic Inspiration granted' : 'Heroic Inspiration on resolve') + ' (' + reason + ')');
+    }
+    if(result.spent > 3 && check.abilityNoExhaustion) effects.push('Exhaustion waived by ability');
     if(check.balance - result.spent + result.earned >= MAX_ALIGNMENT) effects.push('Mandatory Realignment');
   }
   byId('castCheckEffects').hidden = !effects.length;
   byId('castCheckEffects').textContent = effects.join(' · ');
+}
+
+function cancelCastCheck(){
+  const check = activeCastCheck;
+  if(!check || check.busy || !['setup','rolled'].includes(check.stage)) return;
+  activeCastCheck = null;
+  closeModal('rollModal');
+  if(numberValue(currentCharacter?.alignment) >= MAX_ALIGNMENT) openRealignmentWorkflow();
+}
+
+function syncCastRollMode(){
+  const check = activeCastCheck;
+  if(!check) return;
+  const manual = !check.prepared && byId('castCheckMode').value === 'manual';
+  const input = byId('castCheckManualFace');
+  byId('castCheckManualWrap').hidden = !manual;
+  input.disabled = !manual || check.stage !== 'setup';
+  input.required = manual && check.stage === 'setup';
+  input.max = String(check.die);
 }
 
 function closeRollModal(){
@@ -1293,8 +1429,23 @@ function installCastCheckControls(){
       <form id="castCheckSetup" class="nsbi-check-section">
         <label for="castCheckDC">Difficulty (DC)</label>
         <input id="castCheckDC" type="number" min="1" step="1" required inputmode="numeric" placeholder="Enter DC">
+        <details id="castCheckRollOptions" class="nsbi-options">
+          <summary>Roll options</summary>
+          <label for="castCheckMode">Roll method</label>
+          <select id="castCheckMode">
+            <option value="normal">Normal roll</option>
+            <option value="advantage">Advantage (keep higher)</option>
+            <option value="disadvantage">Disadvantage (keep lower)</option>
+            <option value="manual">Manual die result</option>
+          </select>
+          <div id="castCheckManualWrap" class="nsbi-check-section" hidden>
+            <label for="castCheckManualFace">Raw die face (before bonuses)</label>
+            <input id="castCheckManualFace" type="number" min="1" step="1" inputmode="numeric">
+          </div>
+        </details>
         <button id="castCheckRoll" type="submit" class="nsbi-primary">Roll</button>
       </form>
+      <p id="castCheckRollInfo" class="nsbi-message" hidden></p>
       <p id="castCheckStatus" class="nsbi-status" role="status" hidden></p>
       <p id="castCheckBalance" class="nsbi-balance"></p>
       <div id="castCheckChoices" class="nsbi-check-section" hidden>
@@ -1303,10 +1454,30 @@ function installCastCheckControls(){
         <button id="castCheckMeetDC" type="button" hidden>Meet DC</button>
         <button id="castCheckForce" type="button" hidden>Force Eureka</button>
         <small id="castCheckForceHint" hidden></small>
+        <details id="castCheckAbilityOptions" class="nsbi-options">
+          <summary>Ability adjustments</summary>
+          <small>Use these only when an ability or the DM allows it.</small>
+          <label for="castCheckAbilityDC">Adjusted DC</label>
+          <input id="castCheckAbilityDC" type="number" min="1" step="1" inputmode="numeric">
+          <label for="castCheckAbilityModifier">Ability bonus / penalty (not AU)</label>
+          <input id="castCheckAbilityModifier" type="number" min="-1000" max="1000" step="1" value="0" inputmode="text">
+          <label for="castCheckAbilityCost">AU cost of ability</label>
+          <input id="castCheckAbilityCost" type="number" min="0" step="1" value="0" inputmode="numeric">
+          <div id="castCheckReplacementControls" class="nsbi-check-section">
+            <label for="castCheckReplacement">Replace raw die face</label>
+            <input id="castCheckReplacement" type="number" min="1" step="1" inputmode="numeric" placeholder="New die result">
+            <button id="castCheckUseReplacement" type="button">Use replacement</button>
+            <button id="castCheckReroll" type="button">Reroll skill die</button>
+            <button id="castCheckAbilityEureka" type="button">Trigger Eureka by ability</button>
+          </div>
+          <label class="nsbi-check-choice"><input id="castCheckAbilitySuccess" type="checkbox"> Ability makes this check a success</label>
+          <label class="nsbi-check-choice"><input id="castCheckAbilityNoExhaustion" type="checkbox"> Ability waives spending Exhaustion</label>
+        </details>
         <button id="castCheckResolve" type="button" class="nsbi-primary">Resolve check</button>
       </div>
       <p id="castCheckEffects" class="nsbi-effects" role="status" hidden></p>
       <p id="castCheckMessage" class="nsbi-message" role="status"></p>
+      <button id="castCheckCancel" type="button">Cancel check</button>
       <button id="castCheckDone" type="button" class="nsbi-primary" hidden>Done</button>
     </div>
   `);
@@ -1319,10 +1490,17 @@ function installCastCheckControls(){
     .nsbi-check { text-align:left; margin-top:14px; font-size:14px; line-height:1.35; }
     .nsbi-check-section { display:grid; gap:9px; margin:10px 0; }
     .nsbi-check label,.nsbi-realignment label { font-weight:700; }
-    .nsbi-check input,.nsbi-realignment select { box-sizing:border-box; width:100%; min-height:42px; padding:8px 10px; font:inherit; border:1px solid currentColor; border-radius:7px; background:#fff; color:#172b36; }
+    .nsbi-check input:not([type=checkbox]),.nsbi-check select,.nsbi-realignment select { box-sizing:border-box; width:100%; min-height:42px; padding:8px 10px; font:inherit; border:1px solid currentColor; border-radius:7px; background:#fff; color:#172b36; }
     .nsbi-check button { width:100%; min-height:42px; padding:9px 12px; font:inherit; font-weight:700; border:1px solid currentColor; border-radius:7px; background:#f5f5ee; color:#172b36; cursor:pointer; }
     .nsbi-check button.nsbi-primary { background:#16486b; color:#fff; border-color:#16486b; }
     .nsbi-check button:disabled { opacity:.55; cursor:not-allowed; }
+    .nsbi-options { border:1px solid currentColor; border-radius:7px; padding:9px; }
+    .nsbi-options summary { font-weight:700; cursor:pointer; }
+    .nsbi-options[open] > :not(summary) { margin-top:8px; }
+    .nsbi-options label { display:block; }
+    .nsbi-options .nsbi-check-choice { display:flex; gap:8px; align-items:center; font-weight:500; }
+    .nsbi-check-choice input { width:auto!important; min-height:0!important; accent-color:#16486b; margin:0; }
+    #castCheckCancel { margin-top:6px; background:transparent; color:inherit; }
     .nsbi-check p { margin:8px 0; }
     .nsbi-status { padding:8px 10px; background:#fff0dc; color:#773b00; font-weight:800; border-radius:6px; }
     .nsbi-status[data-success="true"] { background:#e0f3e5; color:#14542e; }
@@ -1337,10 +1515,24 @@ function installCastCheckControls(){
     event.preventDefault();
     rollActiveCastCheck();
   });
+  byId('castCheckMode').addEventListener('change', () => {
+    syncCastRollMode();
+    renderCastCheck();
+  });
   byId('castCheckBoost').addEventListener('change', event => setCastCheckBoost(event.target.value));
+  for(const [id,field] of [['castCheckAbilityDC','dc'],['castCheckAbilityModifier','abilityModifier'],['castCheckAbilityCost','abilityCost']]){
+    byId(id).addEventListener('change', event => setCastAbilityAdjustment(field,event.target.value));
+  }
+  for(const [id,field] of [['castCheckAbilitySuccess','abilitySuccess'],['castCheckAbilityNoExhaustion','abilityNoExhaustion']]){
+    byId(id).addEventListener('change', event => setCastAbilityAdjustment(field,event.target.checked));
+  }
+  byId('castCheckUseReplacement').addEventListener('click', () => replaceCastRoll(byId('castCheckReplacement').value));
+  byId('castCheckReroll').addEventListener('click', rerollCastAbility);
+  byId('castCheckAbilityEureka').addEventListener('click', applyCastAbilityEureka);
+  byId('castCheckCancel').addEventListener('click', cancelCastCheck);
   byId('castCheckMeetDC').addEventListener('click', () => {
     const c = activeCastCheck;
-    if(c) setCastCheckBoost(Math.max(0, c.dc - (c.raw + c.topUp + c.followUp - c.penalty)));
+    if(c) setCastCheckBoost(castCheckNeeded(c));
   });
   byId('castCheckForce').addEventListener('click', forceActiveCastEureka);
   byId('castCheckResolve').addEventListener('click', resolveActiveCastCheck);
