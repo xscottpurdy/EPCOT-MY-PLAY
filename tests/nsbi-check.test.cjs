@@ -28,7 +28,7 @@ function makeContext(){
   const get=id=>elements.get(id)|| (elements.set(id,new MockElement()),elements.get(id));
   const context=vm.createContext({
     document:{getElementById:get,createElement:tag=>new MockElement(tag),head:new MockElement(),body:{dataset:{}},readyState:'loading'},
-    console:{log(){},error(){}}, alert(){}, Option:function(text,value){this.text=text;this.value=value;},
+    console:{log(){},error(){}}, alert(){}, confirm(){return true;}, Option:function(text,value){this.text=text;this.value=value;},
     URLSearchParams
   });
   vm.runInContext(source+`
@@ -92,5 +92,43 @@ function makeContext(){
   
   reset({alignment:4},[.30]);check(7);assert.equal(get('castCheckForce').disabled,true);run('forceActiveCastEureka()');assert.equal(state().check.eureka,false);
   run('setCastCheckBoost(100)');assert.equal(state().check.boost,4);
-  console.log('All 9 scenarios passed: natural/forced Eureka, d20, DC boost, failed Eureka, exhaustion, prepared, realignment, stale update and duplicate-submit protection.');
+  // Cancellation discards pending natural Eureka, bonuses, and all stat effects.
+  reset({alignment:5},[.99,.99]);check(10);run('setCastAbilityAdjustment("abilityModifier",3)');
+  assert.equal(get('castCheckCancel').hidden,false);run('cancelCastCheck()');
+  assert.equal(state().check,null);assert.deepEqual(state().writes,[]);assert.equal(state().server.dreamlight_die,4);
+  // Advantage: both faces shown, only the retained face triggers natural Eureka.
+  reset({alignment:5},[.01,.99,.50]);run("rollSkill('dreamlight')");
+  get('castCheckDC').value='7';get('castCheckMode').value='advantage';run('rollActiveCastCheck()');
+  assert.equal(state().check.raw,4);assert.equal(state().check.followUp,4);assert.equal(state().check.eureka,'natural');
+  assert.match(get('castCheckRollInfo').textContent,/Advantage: 1, 4/);
+  // Disadvantage: discard the maximum; no Eureka or inspiration.
+  reset({},[.99,.01]);run("rollSkill('dreamlight')");get('castCheckDC').value='1';
+  get('castCheckMode').value='disadvantage';run('rollActiveCastCheck()');s=await resolve();
+  assert.equal(s.check.raw,1);assert.equal(s.check.eureka,false);assert.equal(s.server.heroic_inspiration,false);
+  // Manual raw die and special ability adjustments; free bonuses never debit AU.
+  reset({alignment:5},[]);run("rollSkill('dreamlight')");get('castCheckDC').value='7';
+  get('castCheckMode').value='manual';get('castCheckManualFace').value='2';run('rollActiveCastCheck()');
+  run('setCastAbilityAdjustment("abilityModifier",6)');run('setCastAbilityAdjustment("abilityCost",3)');
+  assert.equal(get('rollResult').textContent,8);s=await resolve();
+  assert.equal(s.server.alignment,2);assert.equal(s.server.exhaustion,0);assert.equal(s.server.heroic_inspiration,false);
+  // Ability-triggered Eureka is distinct; ability cost and normal boosts share budget.
+  reset({alignment:7},[.01,.75]);check(8);run('setCastAbilityAdjustment("abilityCost",3)');
+  run('applyCastAbilityEureka()');assert.equal(state().check.eureka,'ability');assert.equal(state().check.raw,1);
+  run('setCastCheckBoost(99)');assert.equal(state().check.boost,4);
+  run('setCastAbilityAdjustment("abilityNoExhaustion",true)');s=await resolve();
+  assert.equal(s.server.alignment,0);assert.equal(s.server.heroic_inspiration,true);assert.equal(s.server.exhaustion,0);
+  assert.match(get('castCheckEffects').textContent,/ability-triggered Eureka/);
+  // Replacing a natural Eureka with an ordinary face discards its progression.
+  reset({},[.99,.50]);check(2);run('replaceCastRoll(2)');s=await resolve();
+  assert.equal(s.server.dreamlight_die,4);assert.equal(s.server.heroic_inspiration,false);
+  // Adjusted DC and ability-guaranteed success do not invent an extra bonus.
+  reset({},[.01]);check(7);run('setCastAbilityAdjustment("dc",4)');run('setCastAbilityAdjustment("abilitySuccess",true)');
+  s=await resolve();assert.equal(s.check.result.success,true);assert.equal(s.check.result.total,1);assert.equal(s.server.alignment,0);
+  // Ability costs reduce forced Eureka affordability; forced cost remains raw face gap + 3.
+  reset({alignment:5},[.30]);check(7);run('setCastAbilityAdjustment("abilityCost",1)');
+  assert.equal(get('castCheckForce').disabled,true);run('forceActiveCastEureka()');assert.equal(state().check.eureka,false);
+  // Existing inspiration is not stacked; the reason is shown in the Eureka line.
+  reset({heroic_inspiration:true},[.99,.99]);check(7);s=await resolve();
+  assert.equal(s.server.heroic_inspiration,true);assert.match(get('eurekaFollowUp').textContent,/already held/);
+  console.log('All mechanics scenarios passed, including cancellation, advantage/disadvantage, manual/replacement dice, ability DC/bonus/cost, ability Eureka, and Inspiration clarity.');
 })().catch(e=>{console.error(e);process.exit(1)});
