@@ -130,5 +130,25 @@ function makeContext(){
   // Existing inspiration is not stacked; the reason is shown in the Eureka line.
   reset({heroic_inspiration:true},[.99,.99]);check(7);s=await resolve();
   assert.equal(s.server.heroic_inspiration,true);assert.match(get('eurekaFollowUp').textContent,/already held/);
-  console.log('All mechanics scenarios passed, including cancellation, advantage/disadvantage, manual/replacement dice, ability DC/bonus/cost, ability Eureka, and Inspiration clarity.');
+  // Owned abilities only; skill category and chosen skill narrow general abilities.
+  reset({},[]);
+  run(`abilityCatalog = [
+    {id:'a',name:'Smile Protocol',category:'Dreamlight Abilities',description:'Lower DC by 3.'},
+    {id:'b',name:'Teamwork',category:'General',description:'Combine totals.'},
+    {id:'c',name:'Imagineered',category:'General Abilities',description:'Lower chosen skill DC.'},
+    {id:'d',name:'Heartline only',category:'Heartline',description:'Heal.'},
+    {id:'e',name:'Unowned',category:'Dreamlight',description:'Not selected.'},
+    {id:'f',name:'General chosen Dreamlight',category:'General',description:'Relevant.'}
+  ]; currentAbilityLinks = [
+    {ability_id:'a'},{ability_id:'b'},{ability_id:'c',chosen_skill:'Mindwave'},
+    {ability_id:'d'},{ability_id:'f',chosen_skill:'Dreamlight (Influence / Charisma)'}
+  ];`);
+  const classified = JSON.parse(run("JSON.stringify(classifyCastAbilities(SKILL_CONFIG[0]))"));
+  assert.deepEqual(classified.relevant.map(row=>row.ability.id),['a','b','f']);
+  assert.deepEqual(classified.other.map(row=>row.ability.id),['c','d']);
+  run("rollSkill('dreamlight')");
+  assert.match(get('castCheckAbilitiesSummary').textContent,/Relevant abilities \(3\)/);
+  assert.match(get('castCheckOtherSummary').textContent,/Other selected abilities \(2\)/);
+  assert.equal(get('castCheckAbilitiesPanel').open,false);
+  console.log('All mechanics scenarios passed, including cancellation, ability adjustments, Inspiration clarity, and owned-ability filtering.');
 })().catch(e=>{console.error(e);process.exit(1)});
