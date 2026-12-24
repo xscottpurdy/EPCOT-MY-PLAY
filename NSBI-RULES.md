@@ -25,7 +25,7 @@ Merely raising a roll to its die maximum with AU does not trigger Eureka. Existi
 
 ## Abilities and special rolls
 
-The normal workflow remains unchanged. Expand **Roll options** before rolling for advantage (roll two skill dice, retain the higher), disadvantage (retain the lower), or a manually entered raw die face. Only the retained/raw face determines a natural Eureka.
+The normal workflow remains unchanged. Expand **Relevant abilities** in the roll dialog to read the character’s selected abilities for the current skill and applicable General abilities; **Other selected abilities** reveals the rest for cross-skill exceptions. This is a reference, not automatic application. Expand **Roll options** before rolling for advantage (roll two skill dice, retain the higher), disadvantage (retain the lower), or a manually entered raw die face. Only the retained/raw face determines a natural Eureka.
 
 After rolling, expand **Ability adjustments** to enter a signed result modifier, an adjusted DC, or an AU cost imposed by an ability. A modifier itself does not spend AU or count toward the raw-die maximum. Actual AU costs share the balance with ordinary boosts and forced Eureka. Use the ability controls to replace the original die face, reroll the skill die, or trigger Eureka explicitly when the ability permits. Replacing a roll discards its prior Eureka and provisional ordinary/forced spending, but retains the ability adjustment and cost. An ability that grants success outright or waives spending-related Exhaustion can be marked directly. These are player/DM-directed overrides, not automatic enforcement of each ability's eligibility or usage limits.
 
