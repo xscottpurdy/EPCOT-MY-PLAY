@@ -606,76 +606,84 @@ async function changeAlignment(direction){
    REALIGNMENT
    ===================================================== */
 
-function openRealignmentWorkflow(){
+let realignmentSaving = false;
 
-  const modal =
-    byId('realignmentModal');
-
-  if(!modal){
-    return;
-  }
-
-
-  modal.classList.add(
-    'open'
-  );
-
-  modal.setAttribute(
-    'aria-hidden',
-    'false'
-  );
-
+function realignmentOptions(character){
+  return SKILL_CONFIG.flatMap(skill => {
+    const field = skill.key + '_die';
+    const die = castDie(character[field]);
+    const index = DICE_LADDER.indexOf(die);
+    return index > 0 ? [{field, skill, die, next: DICE_LADDER[index - 1]}] : [];
+  });
 }
 
+function openRealignmentWorkflow(){
+  if(activeCastCheck || realignmentSaving || !currentCharacter) return;
+  const modal = byId('realignmentModal');
+  if(!modal) return;
+  if(!byId('realignmentSkill')){
+    const button = byId('completeRealignmentButton');
+    const controls = document.createElement('div');
+    controls.className = 'nsbi-realignment';
+    controls.innerHTML = '<label for="realignmentSkill">Select a skill to demote</label><select id="realignmentSkill"></select><small id="realignmentNote"></small>';
+    button.closest('.modal-actions').before(controls);
+  }
+  const select = byId('realignmentSkill');
+  const oldSelection = select.value;
+  const options = realignmentOptions(currentCharacter);
+  select.replaceChildren(new Option('Choose skill…', ''));
+  for(const {field, skill, die, next} of options){
+    select.add(new Option(skill.name + ': d' + die + ' → d' + next, field));
+  }
+  if(options.some(option => option.field === oldSelection)) select.value = oldSelection;
+  const button = byId('completeRealignmentButton');
+  if(!options.length){
+    select.replaceChildren(new Option('All skills already at d4', ''));
+    select.disabled = true;
+    byId('realignmentNote').textContent = 'No die can be demoted. Confirm with your DM before resetting Alignment.';
+    button.textContent = 'Confirm DM-directed reset';
+    button.disabled = false;
+  }else{
+    select.disabled = false;
+    byId('realignmentNote').textContent = 'Demote one skill by one die size, then reset Alignment to 0.';
+    button.textContent = 'Demote & reset Alignment';
+    button.disabled = !select.value;
+  }
+  select.onchange = () => { button.disabled = !select.value; };
+  openModal('realignmentModal');
+}
 
 function closeRealignmentWorkflow(){
-
-  const modal =
-    byId('realignmentModal');
-
-  if(!modal){
-    return;
-  }
-
-
-  modal.classList.remove(
-    'open'
-  );
-
-  modal.setAttribute(
-    'aria-hidden',
-    'true'
-  );
-
+  closeModal('realignmentModal');
 }
 
-
 async function completeRealignment(){
-
-  if(!currentCharacter){
+  if(!currentCharacter || realignmentSaving) return;
+  if(numberValue(currentCharacter.alignment) < MAX_ALIGNMENT){
+    closeRealignmentWorkflow();
     return;
   }
-
-
+  const options = realignmentOptions(currentCharacter);
+  const selected = options.find(option => option.field === byId('realignmentSkill')?.value);
+  if(options.length && !selected) return;
+  const fields = ['alignment', ...SKILL_CONFIG.map(skill => skill.key + '_die')];
+  const expected = snapshotCastFields(fields);
+  const updates = {alignment: 0};
+  if(selected) updates[selected.field] = selected.next;
+  const button = byId('completeRealignmentButton');
+  realignmentSaving = true;
+  button.disabled = true;
   try{
-
-    await updateCharacterField(
-      'alignment',
-      0
-    );
-
+    await patchCastOutcome(currentCharacter.id, expected, updates);
     closeRealignmentWorkflow();
-
+  }catch(error){
+    showError('Realignment save could not be confirmed. Refresh your character record.', error);
+    await loadCastCharacter();
+  }finally{
+    realignmentSaving = false;
+    if(numberValue(currentCharacter?.alignment) >= MAX_ALIGNMENT) openRealignmentWorkflow();
+    else closeRealignmentWorkflow();
   }
-  catch(error){
-
-    showError(
-      'Realignment could not be completed.',
-      error
-    );
-
-  }
-
 }
 
 
@@ -1000,280 +1008,343 @@ async function changeSkillDie(
 
 
 /* =====================================================
-   SKILL RESULT CALCULATIONS
+   NSBI CHECK ENGINE
    ===================================================== */
 
-function isEureka(
-  result,
-  die
-){
+let activeCastCheck = null;
 
-  return result === die;
-
+function castDie(value){
+  const die = Number(value);
+  return DICE_LADDER.includes(die) ? die : 4;
 }
 
+function nextCastDie(die){
+  const index = DICE_LADDER.indexOf(castDie(die));
+  return DICE_LADDER[Math.min(index + 1, DICE_LADDER.length - 1)];
+}
 
-function calculateFinalResult(
-  baseResult
-){
+function rollCastDie(die){
+  return Math.floor(Math.random() * die) + 1;
+}
 
-  return Math.max(
-    0,
-    baseResult -
-    getExhaustionPenalty()
+function forcedEurekaCost(die, raw){
+  return Math.max(0, die - raw) + 3;
+}
+
+function castCheckResult(check, boost = 0){
+  const subtotal = check.raw + (check.topUp || 0) + (check.followUp || 0) + boost;
+  const total = Math.max(0, subtotal - check.penalty);
+  const spent = (check.forceCost || 0) + boost;
+  const success = total >= check.dc;
+  return {
+    total, spent, success,
+    earned: success ? 0 : 1,
+    exhaustion: spent > 3 ? 1 : 0
+  };
+}
+
+function snapshotCastFields(fields){
+  return Object.fromEntries(fields.map(field => [field, currentCharacter[field] ?? null]));
+}
+
+// One conditional PATCH writes the entire mechanical outcome. A stale tab
+// cannot silently overwrite a DM edit, and a check cannot charge twice.
+async function patchCastOutcome(characterId, expected, updates){
+  if(!currentCharacter || currentCharacter.id !== characterId){
+    throw new Error('The active character changed. Reopen the character record.');
+  }
+  const filters = Object.entries(expected).map(([field, value]) =>
+    '&' + field + '=' + (value === null ? 'is.null' : 'eq.' + encodeURIComponent(value))
+  ).join('');
+  const rows = await supabasePatch(
+    'characters?id=eq.' + encodeURIComponent(characterId) + filters,
+    updates
   );
-
+  if(!Array.isArray(rows) || rows.length !== 1){
+    throw new Error('The character record changed while this check was open. Review the current stats before making another check.');
+  }
+  if(currentCharacter?.id === characterId){
+    Object.assign(currentCharacter, rows[0]);
+    renderCharacterHeader();
+    renderSkills();
+  }
+  return rows[0];
 }
-
-
-/* =====================================================
-   NORMAL SKILL ROLL
-   ===================================================== */
 
 function rollSkill(skillKey){
-
-  if(!currentCharacter){
-    return;
-  }
-
-
-  const skill =
-    SKILL_CONFIG.find(
-      item =>
-        item.key === skillKey
-    );
-
-
-  if(!skill){
-    return;
-  }
-
-
-  const die =
-    numberValue(
-      currentCharacter[
-        `${skillKey}_die`
-      ],
-      4
-    );
-
-
-  const rolled =
-    Math.floor(
-      Math.random() * die
-    ) + 1;
-
-
-  const finalResult =
-    calculateFinalResult(
-      rolled
-    );
-
-
-  const eureka =
-    isEureka(
-      rolled,
-      die
-    );
-
-
-  let followUpRoll =
-    null;
-
-
-  if(eureka){
-
-    followUpRoll =
-      Math.floor(
-        Math.random() * die
-      ) + 1;
-
-  }
-
-
-  showRollResult({
-    skill,
-    die,
-    rolled,
-    finalResult,
-    prepared:false,
-    eureka,
-    followUpRoll
-  });
-
+  startCastCheck(skillKey, false);
 }
 
-
-/* =====================================================
-   PREPARED ACTION
-   ===================================================== */
-
-function preparedAction(
-  skillKey
-){
-
-  if(!currentCharacter){
-    return;
-  }
-
-
-  const skill =
-    SKILL_CONFIG.find(
-      item =>
-        item.key === skillKey
-    );
-
-
-  if(!skill){
-    return;
-  }
-
-
-  const die =
-    numberValue(
-      currentCharacter[
-        `${skillKey}_die`
-      ],
-      4
-    );
-
-
-  const preparedValue =
-    die / 2;
-
-
-  const finalResult =
-    calculateFinalResult(
-      preparedValue
-    );
-
-
-  showRollResult({
-    skill,
-    die,
-    rolled:preparedValue,
-    finalResult,
-    prepared:true,
-    eureka:false,
-    followUpRoll:null
-  });
-
+function preparedAction(skillKey){
+  startCastCheck(skillKey, true);
 }
 
-
-/* =====================================================
-   ROLL RESULT WINDOW
-   ===================================================== */
-
-function showRollResult(data){
-
-  const skillName =
-    byId('rollSkill');
-
-  if(skillName){
-
-    skillName.textContent =
-      data.skill.name;
-
+function startCastCheck(skillKey, prepared){
+  if(!currentCharacter || activeCastCheck) return;
+  if(numberValue(currentCharacter.alignment) >= MAX_ALIGNMENT){
+    openRealignmentWorkflow();
+    return;
   }
-
-
-  const result =
-    byId('rollResult');
-
-  if(result){
-
-    result.textContent =
-      data.finalResult;
-
-  }
-
-
-  const die =
-    byId('rollDie');
-
-  if(die){
-
-    die.textContent =
-      data.prepared
-        ? `Prepared d${data.die}`
-        : `d${data.die}`;
-
-  }
-
-
-  const copy =
-    byId('rollCopy');
-
-  if(copy){
-
-    if(data.prepared){
-
-      copy.textContent =
-        `Prepared value ${data.rolled}. Exhaustion penalty −${getExhaustionPenalty()}. Final result ${data.finalResult}.`;
-
-    }
-    else{
-
-      copy.textContent =
-        `Rolled ${data.rolled}. Exhaustion penalty −${getExhaustionPenalty()}. Final result ${data.finalResult}.`;
-
-    }
-
-  }
-
-
-  const eurekaBanner =
-    byId('eurekaBanner');
-
-  if(eurekaBanner){
-
-    eurekaBanner.hidden =
-      !data.eureka;
-
-  }
-
-
-  const followUp =
-    byId('eurekaFollowUp');
-
-  if(followUp){
-
-    if(data.eureka){
-
-      followUp.hidden =
-        false;
-
-      followUp.textContent =
-        `Eureka follow-up roll: ${data.followUpRoll}`;
-
-    }
-    else{
-
-      followUp.hidden =
-        true;
-
-      followUp.textContent =
-        '';
-
-    }
-
-  }
-
-
-  openModal(
-    'rollModal'
-  );
-
+  const skill = SKILL_CONFIG.find(item => item.key === skillKey);
+  if(!skill) return;
+  const field = skill.key + '_die';
+  const expected = snapshotCastFields(['alignment','exhaustion','heroic_inspiration',field]);
+  activeCastCheck = {
+    characterId: currentCharacter.id, skill, field, expected,
+    die: castDie(currentCharacter[field]), prepared,
+    balance: Math.max(0, numberValue(currentCharacter.alignment)),
+    penalty: getExhaustionPenalty(),
+    stage: 'setup', dc: null, raw: null, topUp: 0, followUp: 0,
+    forceCost: 0, eureka: false, followUpDie: null, boost: 0,
+    busy: false
+  };
+  const dc = byId('castCheckDC');
+  dc.value = '';
+  byId('castCheckBoost').value = '0';
+  byId('castCheckMessage').textContent = '';
+  renderCastCheck();
+  openModal('rollModal');
+  dc.focus();
 }
 
+function rollActiveCastCheck(){
+  const check = activeCastCheck;
+  if(!check || check.stage !== 'setup') return;
+  const dc = byId('castCheckDC');
+  const value = Number(dc.value);
+  if(dc.value.trim() === '' || !Number.isSafeInteger(value) || value < 1){
+    dc.reportValidity();
+    byId('castCheckMessage').textContent = 'Enter a positive whole-number DC.';
+    return;
+  }
+  check.dc = value;
+  check.raw = check.prepared ? check.die / 2 : rollCastDie(check.die);
+  check.stage = 'rolled';
+  if(!check.prepared && check.raw === check.die){
+    applyCastEureka(check, false);
+  }
+  byId('castCheckMessage').textContent = '';
+  renderCastCheck();
+  byId('castCheckResolve').focus();
+}
+
+function applyCastEureka(check, forced){
+  if(check.eureka) return;
+  if(forced){
+    check.topUp = Math.max(0, check.die - check.raw);
+    check.forceCost = forcedEurekaCost(check.die, check.raw);
+    check.boost = 0;
+  }
+  check.eureka = forced ? 'forced' : 'natural';
+  check.followUpDie = nextCastDie(check.die);
+  check.followUp = rollCastDie(check.followUpDie);
+}
+
+function forceActiveCastEureka(){
+  const check = activeCastCheck;
+  if(!check || check.stage !== 'rolled' || check.busy || check.prepared || check.eureka) return;
+  const cost = forcedEurekaCost(check.die, check.raw);
+  if(castCheckResult(check).success || cost > check.balance) return;
+  applyCastEureka(check, true);
+  byId('castCheckMessage').textContent = '';
+  renderCastCheck();
+  byId('castCheckResolve').focus();
+}
+
+function setCastCheckBoost(value){
+  const check = activeCastCheck;
+  if(!check || check.stage !== 'rolled' || check.busy) return;
+  check.boost = Math.max(0, Math.min(check.balance - check.forceCost, Math.floor(numberValue(value))));
+  renderCastCheck();
+}
+
+function castCheckUpdates(check){
+  const result = castCheckResult(check, check.boost);
+  const updates = {alignment: check.balance - result.spent + result.earned};
+  if(result.exhaustion){
+    updates.exhaustion = Math.min(CRITICAL_EXHAUSTION, Math.max(0, numberValue(check.expected.exhaustion)) + 1);
+  }
+  if(check.eureka){
+    updates[check.field] = check.followUpDie;
+    updates.heroic_inspiration = true;
+  }
+  return {result, updates};
+}
+
+async function resolveActiveCastCheck(){
+  const check = activeCastCheck;
+  if(!check || check.stage !== 'rolled' || check.busy) return;
+  check.busy = true;
+  byId('castCheckMessage').textContent = '';
+  renderCastCheck();
+  const {result, updates} = castCheckUpdates(check);
+  try{
+    const saved = await patchCastOutcome(check.characterId, check.expected, updates);
+    check.stage = 'resolved';
+    check.savedAlignment = saved.alignment ?? updates.alignment;
+    check.savedExhaustion = saved.exhaustion ?? updates.exhaustion ?? check.expected.exhaustion;
+    check.result = result;
+    byId('castCheckMessage').textContent = 'Check saved.';
+  }catch(error){
+    // Do not auto-retry an ambiguous write; it could already have succeeded.
+    check.stage = 'save-error';
+    byId('castCheckMessage').textContent = 'Could not confirm the save. Close and refresh the record before rolling again. ' + (error?.message || error);
+    console.error('NSBI check save failed', error);
+  }finally{
+    check.busy = false;
+    renderCastCheck();
+    byId('castCheckDone').hidden || byId('castCheckDone').focus();
+  }
+}
+
+function renderCastCheck(){
+  const check = activeCastCheck;
+  if(!check) return;
+  const setup = check.stage === 'setup';
+  const rolled = check.stage === 'rolled';
+  const resolved = check.stage === 'resolved';
+  const result = setup ? null : castCheckResult(check, check.boost);
+  const balance = check.balance - (result?.spent || 0);
+  const maxBoost = Math.max(0, check.balance - check.forceCost);
+  const forceCost = setup ? 0 : forcedEurekaCost(check.die, check.raw);
+  const canOfferForce = rolled && !check.prepared && !check.eureka && !castCheckResult(check).success;
+
+  byId('rollSkill').textContent = check.skill.name;
+  byId('rollDie').textContent = (check.prepared ? 'Prepared d' : 'd') + check.die;
+  byId('rollResult').hidden = setup;
+  byId('rollResult').textContent = setup ? '' : result.total;
+  byId('rollCopy').textContent = setup
+    ? 'Set a difficulty for this check.'
+    : (check.prepared ? 'Prepared ' : 'Rolled ') + check.raw
+      + (check.topUp ? ' + ' + check.topUp + ' AU to maximum' : '')
+      + (check.followUp ? ' + ' + check.followUp + ' Eureka' : '')
+      + (check.boost ? ' + ' + check.boost + ' AU' : '')
+      + (check.penalty ? ' − ' + check.penalty + ' Exhaustion' : '')
+      + ' = ' + result.total;
+  byId('eurekaBanner').hidden = !check.eureka;
+  byId('eurekaBanner').textContent = check.eureka === 'forced' ? 'FORCED EUREKA!' : 'HOORAY! EUREKA!';
+  byId('eurekaFollowUp').hidden = !check.eureka;
+  byId('eurekaFollowUp').textContent = check.eureka
+    ? (check.die === check.followUpDie ? 'd20 remains d20' : 'd' + check.die + ' → d' + check.followUpDie)
+      + ' · Follow-up d' + check.followUpDie + ': ' + check.followUp
+      + (resolved ? ' · Heroic Inspiration granted' : '')
+    : '';
+
+  byId('castCheckSetup').hidden = !setup;
+  byId('castCheckRoll').textContent = check.prepared ? 'Use prepared action' : 'Roll d' + check.die;
+  byId('castCheckChoices').hidden = !rolled;
+  byId('castCheckStatus').hidden = setup;
+  byId('castCheckStatus').textContent = setup ? '' : (result.success ? 'SUCCESS' : 'FAILED') + ' · DC ' + check.dc;
+  byId('castCheckStatus').dataset.success = String(Boolean(result?.success));
+  byId('castCheckBalance').textContent = resolved
+    ? 'Alignment ' + check.savedAlignment + '/10'
+    : 'Alignment available: ' + balance + '/' + check.balance;
+  byId('castCheckBoost').max = String(maxBoost);
+  byId('castCheckBoost').value = String(check.boost);
+  byId('castCheckBoost').disabled = check.busy || maxBoost === 0;
+  const needed = setup ? 0 : Math.max(0, check.dc - (check.raw + check.topUp + check.followUp - check.penalty));
+  byId('castCheckMeetDC').hidden = !rolled || needed === 0 || needed > maxBoost || result.success;
+  byId('castCheckMeetDC').textContent = 'Spend ' + needed + ' to meet DC';
+  byId('castCheckMeetDC').disabled = check.busy;
+  byId('castCheckForce').hidden = !canOfferForce;
+  byId('castCheckForce').disabled = check.busy || forceCost > check.balance;
+  byId('castCheckForce').textContent = 'Force Eureka · ' + forceCost + ' AU';
+  byId('castCheckForceHint').hidden = !canOfferForce;
+  byId('castCheckForceHint').textContent =
+    (check.die - check.raw) + ' to maximum + 3 to activate' +
+    (forceCost > check.balance ? ' · insufficient AU' : '');
+  byId('castCheckResolve').disabled = check.busy;
+  byId('castCheckResolve').textContent = check.busy ? 'Saving…' : 'Resolve check';
+  byId('castCheckDone').hidden = !resolved && check.stage !== 'save-error';
+  byId('castCheckDone').textContent = check.stage === 'save-error' ? 'Close & refresh' : 'Done';
+  byId('rollClose').hidden = rolled || check.busy;
+
+  const effects = [];
+  if(!setup){
+    if(result.spent) effects.push('−' + result.spent + ' Alignment');
+    if(result.earned) effects.push('+1 Alignment for failure');
+    if(result.exhaustion) effects.push('+1 Exhaustion after check');
+    if(check.eureka) effects.push('Heroic Inspiration');
+    if(check.balance - result.spent + result.earned >= MAX_ALIGNMENT) effects.push('Mandatory Realignment');
+  }
+  byId('castCheckEffects').hidden = !effects.length;
+  byId('castCheckEffects').textContent = effects.join(' · ');
+}
 
 function closeRollModal(){
+  const check = activeCastCheck;
+  if(check?.busy || check?.stage === 'rolled') return;
+  activeCastCheck = null;
+  closeModal('rollModal');
+  if(check?.stage === 'save-error'){
+    loadCastCharacter();
+  }else if(numberValue(currentCharacter?.alignment) >= MAX_ALIGNMENT){
+    openRealignmentWorkflow();
+  }
+}
 
-  closeModal(
-    'rollModal'
-  );
+/* Compact controls, installed into both existing CAST roll dialogs. */
+function installCastCheckControls(){
+  const card = byId('rollModal')?.querySelector('.roll-card');
+  if(!card || byId('castCheckSetup')) return;
 
+  card.insertAdjacentHTML('beforeend', `
+    <div class="nsbi-check">
+      <form id="castCheckSetup" class="nsbi-check-section">
+        <label for="castCheckDC">Difficulty (DC)</label>
+        <input id="castCheckDC" type="number" min="1" step="1" required inputmode="numeric" placeholder="Enter DC">
+        <button id="castCheckRoll" type="submit" class="nsbi-primary">Roll</button>
+      </form>
+      <p id="castCheckStatus" class="nsbi-status" role="status" hidden></p>
+      <p id="castCheckBalance" class="nsbi-balance"></p>
+      <div id="castCheckChoices" class="nsbi-check-section" hidden>
+        <label for="castCheckBoost">Add to result (1 AU = +1)</label>
+        <input id="castCheckBoost" type="number" min="0" step="1" value="0" inputmode="numeric">
+        <button id="castCheckMeetDC" type="button" hidden>Meet DC</button>
+        <button id="castCheckForce" type="button" hidden>Force Eureka</button>
+        <small id="castCheckForceHint" hidden></small>
+        <button id="castCheckResolve" type="button" class="nsbi-primary">Resolve check</button>
+      </div>
+      <p id="castCheckEffects" class="nsbi-effects" role="status" hidden></p>
+      <p id="castCheckMessage" class="nsbi-message" role="status"></p>
+      <button id="castCheckDone" type="button" class="nsbi-primary" hidden>Done</button>
+    </div>
+  `);
+  const style = document.createElement('style');
+  style.textContent = `
+    #rollModal .roll-card { width:min(440px,100%); max-height:calc(100vh - 40px); max-height:calc(100dvh - 40px); overflow:auto; box-sizing:border-box; }
+    #rollModal [hidden], #realignmentModal [hidden] { display:none!important; }
+    #rollModal .roll-result { font-size:clamp(42px,10vw,64px); line-height:1.05; margin:12px 0 4px; }
+    #rollModal .roll-copy, #rollModal .eureka-follow-up { margin-top:8px; }
+    .nsbi-check { text-align:left; margin-top:14px; font-size:14px; line-height:1.35; }
+    .nsbi-check-section { display:grid; gap:9px; margin:10px 0; }
+    .nsbi-check label,.nsbi-realignment label { font-weight:700; }
+    .nsbi-check input,.nsbi-realignment select { box-sizing:border-box; width:100%; min-height:42px; padding:8px 10px; font:inherit; border:1px solid currentColor; border-radius:7px; background:#fff; color:#172b36; }
+    .nsbi-check button { width:100%; min-height:42px; padding:9px 12px; font:inherit; font-weight:700; border:1px solid currentColor; border-radius:7px; background:#f5f5ee; color:#172b36; cursor:pointer; }
+    .nsbi-check button.nsbi-primary { background:#16486b; color:#fff; border-color:#16486b; }
+    .nsbi-check button:disabled { opacity:.55; cursor:not-allowed; }
+    .nsbi-check p { margin:8px 0; }
+    .nsbi-status { padding:8px 10px; background:#fff0dc; color:#773b00; font-weight:800; border-radius:6px; }
+    .nsbi-status[data-success="true"] { background:#e0f3e5; color:#14542e; }
+    .nsbi-balance { font-weight:700; }
+    .nsbi-effects { font-weight:600; }
+    .nsbi-message:empty { display:none; }
+    .nsbi-realignment { display:grid; text-align:left; gap:8px; margin:14px 0; }
+    #realignmentModal .realignment-card { max-height:calc(100dvh - 40px); overflow:auto; box-sizing:border-box; }
+  `;
+  document.head.appendChild(style);
+  byId('castCheckSetup').addEventListener('submit', event => {
+    event.preventDefault();
+    rollActiveCastCheck();
+  });
+  byId('castCheckBoost').addEventListener('change', event => setCastCheckBoost(event.target.value));
+  byId('castCheckMeetDC').addEventListener('click', () => {
+    const c = activeCastCheck;
+    if(c) setCastCheckBoost(Math.max(0, c.dc - (c.raw + c.topUp + c.followUp - c.penalty)));
+  });
+  byId('castCheckForce').addEventListener('click', forceActiveCastEureka);
+  byId('castCheckResolve').addEventListener('click', resolveActiveCastCheck);
+  byId('castCheckDone').addEventListener('click', closeRollModal);
 }
 
 
@@ -3058,6 +3129,8 @@ function connectInspirationControl(){
    ===================================================== */
 
 function connectRollModal(){
+
+  installCastCheckControls();
 
   const close =
     byId(
