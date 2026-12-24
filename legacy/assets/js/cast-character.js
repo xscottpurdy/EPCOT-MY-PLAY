@@ -1095,7 +1095,7 @@ function startCastCheck(skillKey, prepared){
     balance: Math.max(0, numberValue(currentCharacter.alignment)),
     penalty: getExhaustionPenalty(),
     stage: 'setup', dc: null, raw: null, topUp: 0, followUp: 0,
-    forceCost: 0, eureka: false, followUpDie: null, boost: 0,
+    forceCost: 0, eureka: false, followUpDie: null, eurekaRolls: [], boost: 0,
     abilityModifier: 0, abilityCost: 0, abilitySuccess: false, abilityNoExhaustion: false,
     rollMode: 'normal', rollFaces: [], busy: false
   };
@@ -1160,8 +1160,21 @@ function applyCastEureka(check, forced, reason = null){
     check.boost = 0;
   }
   check.eureka = forced ? 'forced' : reason || 'natural';
-  check.followUpDie = nextCastDie(check.die);
-  check.followUp = rollCastDie(check.followUpDie);
+  // Every maximum opens one more Eureka. d20 stays at d20, and there
+  // is no fixed chain limit; the first non-maximum follow-up ends it.
+  const rolls = [];
+  let die = check.die;
+  let face;
+  let total = 0;
+  do{
+    die = nextCastDie(die);
+    face = rollCastDie(die);
+    rolls.push({die, face});
+    total += face;
+  }while(face === die);
+  check.eurekaRolls = rolls;
+  check.followUpDie = die;
+  check.followUp = total;
 }
 
 function forceActiveCastEureka(){
@@ -1225,6 +1238,7 @@ function replaceCastRoll(value){
   check.eureka = false;
   check.followUpDie = null;
   check.followUp = 0;
+  check.eurekaRolls = [];
   check.topUp = 0;
   check.forceCost = 0;
   check.boost = 0;
@@ -1365,7 +1379,12 @@ function renderCastCheck(){
       + (check.penalty ? ' − ' + check.penalty + ' Exhaustion' : '')
       + ' = ' + result.total;
   byId('eurekaBanner').hidden = !check.eureka;
-  byId('eurekaBanner').textContent = check.eureka === 'forced' ? 'FORCED EUREKA!' : check.eureka === 'ability' ? 'ABILITY EUREKA!' : 'HOORAY! EUREKA!';
+  const eurekaCount = check.eurekaRolls.length;
+  const eurekaOrigin = check.eureka === 'forced' ? 'Forced' : check.eureka === 'ability' ? 'Ability' : 'Natural';
+  byId('eurekaBanner').textContent = eurekaCount > 1
+    ? (eurekaCount === 2 ? 'DOUBLE EUREKA!' : eurekaCount === 3 ? 'TRIPLE EUREKA!' : eurekaCount + '× EUREKA!')
+      + (check.eureka === 'natural' ? '' : ' (' + eurekaOrigin + ')')
+    : check.eureka === 'forced' ? 'FORCED EUREKA!' : check.eureka === 'ability' ? 'ABILITY EUREKA!' : 'HOORAY! EUREKA!';
   const rollInfo = byId('castCheckRollInfo');
   rollInfo.hidden = setup || !['advantage','disadvantage','manual','replacement'].includes(check.rollMode);
   rollInfo.textContent = ['advantage','disadvantage'].includes(check.rollMode)
@@ -1374,7 +1393,8 @@ function renderCastCheck(){
   byId('eurekaFollowUp').hidden = !check.eureka;
   byId('eurekaFollowUp').textContent = check.eureka
     ? (check.die === check.followUpDie ? 'd20 remains d20' : 'd' + check.die + ' → d' + check.followUpDie)
-      + ' · Follow-up d' + check.followUpDie + ': ' + check.followUp
+      + ' · ' + (eurekaCount === 1 ? 'Follow-up ' : 'Follow-ups: ')
+      + check.eurekaRolls.map(roll => 'd' + roll.die + ': ' + roll.face).join(' · ')
       + (check.expected.heroic_inspiration ? ' · Heroic Inspiration already held' : '')
     : '';
 
